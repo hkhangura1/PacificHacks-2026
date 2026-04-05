@@ -1,0 +1,126 @@
+#include <TM1637Display.h>
+
+#define CLK        23
+#define DIO        22
+#define BTN_PIN    25
+#define Y_PIN      35
+#define X_PIN      34
+#define LED_POWER  19
+#define LED_POWER2 18
+
+TM1637Display display(CLK, DIO);
+
+const uint8_t SEG_UOP[4] = {
+  SEG_F | SEG_E | SEG_D | SEG_C | SEG_B,
+  SEG_A | SEG_B | SEG_C | SEG_D | SEG_E | SEG_F,
+  SEG_A | SEG_B | SEG_F | SEG_E | SEG_G,
+  0x00
+};
+
+const uint8_t CHAR_P     = SEG_A | SEG_B | SEG_F | SEG_E | SEG_G;
+const uint8_t CHAR_A     = SEG_A | SEG_B | SEG_C | SEG_E | SEG_F | SEG_G;
+const uint8_t CHAR_C     = SEG_A | SEG_F | SEG_E | SEG_D;
+const uint8_t CHAR_I     = SEG_F | SEG_E;
+const uint8_t CHAR_F     = SEG_A | SEG_F | SEG_E | SEG_G;
+const uint8_t CHAR_H     = SEG_B | SEG_C | SEG_E | SEG_F | SEG_G;
+const uint8_t CHAR_S     = SEG_A | SEG_F | SEG_G | SEG_C | SEG_D;
+const uint8_t CHAR_2     = SEG_A | SEG_B | SEG_G | SEG_E | SEG_D;
+const uint8_t CHAR_0     = SEG_A | SEG_B | SEG_C | SEG_D | SEG_E | SEG_F;
+const uint8_t CHAR_6     = SEG_A | SEG_F | SEG_G | SEG_E | SEG_D | SEG_C;
+const uint8_t CHAR_SPACE = 0x00;
+
+const uint8_t MESSAGE[] = {
+  CHAR_P, CHAR_A, CHAR_C, CHAR_I,
+  CHAR_F, CHAR_I, CHAR_C, CHAR_SPACE,
+  CHAR_H, CHAR_A, CHAR_C, CHAR_S,
+  CHAR_SPACE,
+  CHAR_2, CHAR_0, CHAR_2, CHAR_6
+};
+const int MSG_LEN = sizeof(MESSAGE);
+
+int  state       = 0;
+bool lastBtn     = HIGH;
+int  scrollIndex = 0;
+bool ledState    = false;
+unsigned long lastScroll = 0;
+unsigned long lastPrint  = 0;
+unsigned long lastLed    = 0;
+const int SCROLL_SPEED   = 350;
+const int LED_SPEED      = 500;  // ms per cycle
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(BTN_PIN,    INPUT_PULLUP);
+  pinMode(LED_POWER,  OUTPUT);
+  pinMode(LED_POWER2, OUTPUT);
+  digitalWrite(LED_POWER,  HIGH);
+  digitalWrite(LED_POWER2, LOW);
+  display.setBrightness(5);
+  display.setSegments(SEG_UOP);
+  Serial.println("Ready!");
+  Serial.println("Press button to cycle: UOP → 2026 → scroll → UOP...");
+}
+
+void loop() {
+  int  xRaw       = analogRead(X_PIN);
+  int  yRaw       = analogRead(Y_PIN);
+  bool currentBtn = digitalRead(BTN_PIN);
+
+  // LED cycling
+  if (millis() - lastLed >= LED_SPEED) {
+    lastLed  = millis();
+    ledState = !ledState;
+    digitalWrite(LED_POWER,  ledState);
+    digitalWrite(LED_POWER2, !ledState);
+  }
+
+  // Print joystick every 200ms
+  if (millis() - lastPrint >= 200) {
+    lastPrint = millis();
+    String dir = "CENTER";
+    if      (yRaw > 3000) dir = "UP";
+    else if (yRaw < 1000) dir = "DOWN";
+    else if (xRaw < 1000) dir = "LEFT";
+    else if (xRaw > 3000) dir = "RIGHT";
+    Serial.print("X: "); Serial.print(xRaw);
+    Serial.print("\t\tY: "); Serial.print(yRaw);
+    Serial.print("\t\tBTN: "); Serial.print(currentBtn == LOW ? "PRESSED" : "open");
+    Serial.print("\t\tDIR: "); Serial.println(dir);
+  }
+
+  // Button press — cycle through states
+  if (lastBtn == HIGH && currentBtn == LOW) {
+    if (millis() - lastScroll > 250) {
+      state = (state + 1) % 3;
+      scrollIndex = 0;
+      lastScroll  = millis();
+
+      if (state == 0) {
+        display.setSegments(SEG_UOP);
+        Serial.println(">> Showing UOP");
+      } else if (state == 1) {
+        display.showNumberDecEx(2026, 0, true);
+        Serial.println(">> Showing 2026");
+      } else {
+        display.clear();
+        Serial.println(">> Scrolling: PACIFIC HACS 2026");
+      }
+    }
+  }
+
+  // Scroll tick
+  if (state == 2 && millis() - lastScroll >= SCROLL_SPEED) {
+    lastScroll = millis();
+    uint8_t frame[4];
+    for (int i = 0; i < 4; i++) {
+      int idx = scrollIndex + i;
+      frame[i] = (idx < MSG_LEN) ? MESSAGE[idx] : CHAR_SPACE;
+    }
+    display.setSegments(frame);
+    scrollIndex++;
+    if (scrollIndex >= MSG_LEN + 4) scrollIndex = 0;
+  }
+
+  lastBtn = currentBtn;
+  delay(20);
+}
